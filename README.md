@@ -11,6 +11,7 @@ with Go 1.25 or later.
 ```sh
 GOPROXY=off go install ./cmd/token-sluice
 token-sluice compare examples/contention.json
+token-sluice compare -request draft examples/contention.json
 token-sluice inspect -policy aging -request draft examples/contention.json
 token-sluice replay -policy aging -json examples/contention.json > replay.json
 ```
@@ -33,6 +34,11 @@ The summary includes unfinished requests for runs that hit the tick limit.
 The CLI returns 0 after a completed replay, 2 for invalid input or an error,
 and 3 after writing a truncated-by-time report. A bounded event log can omit
 later events without changing scheduler results.
+
+Use `compare -request ID` to see one request under both policies. The whole
+workload still runs. Admission, first token and end are absolute ticks, with
+a dash for unobserved events. Add `-json` for each policy's request record
+and tick-limit flag. An unknown ID returns 2 without a report.
 
 Use the library without launching the CLI.
 
