@@ -15,7 +15,7 @@ import (
 
 const usage = `Usage:
   token-sluice replay   [-policy fifo|aging] [-json] WORKLOAD
-  token-sluice compare  [-json] WORKLOAD
+  token-sluice compare  [-request ID] [-json] WORKLOAD
   token-sluice inspect  [-policy fifo|aging] [-request ID] WORKLOAD
 
 A workload path of - reads JSON from standard input.
@@ -49,9 +49,10 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	if cmd != "compare" {
 		flags.StringVar(&policy, "policy", policy, "fifo or aging admission and scheduling")
 	}
-	if cmd == "inspect" {
-		flags.StringVar(&request, "request", "", "one request ID, or all events if omitted")
-	} else {
+	if cmd != "replay" {
+		flags.StringVar(&request, "request", "", "focus on one request ID")
+	}
+	if cmd != "inspect" {
 		flags.BoolVar(&asJSON, "json", false, "write versioned JSON")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
@@ -84,6 +85,8 @@ func run(ctx context.Context, args []string, in io.Reader, out, stderr io.Writer
 	switch {
 	case cmd == "inspect":
 		err = inspect(out, results[0], request)
+	case cmd == "compare" && request != "":
+		err = compareRequest(out, results, request, asJSON)
 	case asJSON && cmd == "replay":
 		err = encode(out, results[0])
 	case asJSON:
@@ -178,6 +181,43 @@ func inspect(out io.Writer, report sluice.Report, id string) error {
 	}
 	if report.EventsDropped != 0 {
 		fmt.Fprintf(w, "%d additional trace events omitted by event limit.\n", report.EventsDropped)
+	}
+	return w.Flush()
+}
+
+func compareRequest(out io.Writer, reports []sluice.Report, id string, asJSON bool) error {
+	type outcome struct {
+		Version int                  `json:"version"`
+		Policy  sluice.Policy        `json:"policy"`
+		Limit   bool                 `json:"tick_limit_reached"`
+		Request sluice.RequestResult `json:"request"`
+	}
+	var rows []outcome
+	for _, report := range reports {
+		for _, job := range report.Requests {
+			if job.ID == id {
+				rows = append(rows, outcome{report.Version, report.Policy, report.TickLimitReached, job})
+				break
+			}
+		}
+	}
+	if len(rows) != len(reports) {
+		return errors.New("request ID is absent")
+	}
+	if asJSON {
+		return encode(out, rows)
+	}
+	tick := func(t *int) string {
+		if t == nil {
+			return "—"
+		}
+		return fmt.Sprint(*t)
+	}
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "POLICY\tREQUEST\tPHASE\tADMITTED\tFIRST TOKEN\tEND\tPRODUCED\tPREEMPTIONS\tREASON")
+	for _, row := range rows {
+		r := row.Request
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%d/%d\t%d\t%s\n", row.Policy, r.ID, r.Phase, tick(r.Admitted), tick(r.FirstToken), tick(r.End), r.Produced, r.Requested, r.Preemptions, r.Reason)
 	}
 	return w.Flush()
 }
